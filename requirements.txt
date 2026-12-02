@@ -1,0 +1,5 @@
+numpy
+astropy
+matplotlib
+# Optional: only needed for the World Atlas sky-brightness lookup (--worldatlas)
+rasterio

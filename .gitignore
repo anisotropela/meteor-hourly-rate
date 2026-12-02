@@ -1,0 +1,4 @@
+World_Atlas_2015/
+*.tif
+__pycache__/
+.DS_Store
