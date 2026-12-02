@@ -7,7 +7,8 @@ For each shower it
      at Copenhagen for northern radiants and La Silla for southern ones,
   3. optionally (--plot) also runs a short plot (no window, no file shown),
   4. checks: no exception / SystemExit, finite numbers, ZHR at peak close to the
-     table value, rate not absurdly above ZHR, and prints one summary line.
+     table value, rate not absurdly above ZHR, no Danish text in the English
+     output, the same run works with --language dansk, and prints one summary line.
 
 This tests that the CODE PATH works for every shower and flags numerical
 oddities. It does NOT validate the published parameters themselves.
@@ -52,6 +53,9 @@ def run_main(argv):
     return buf.getvalue(), err
 
 
+DANISH_HINTS = re.compile(r"[æøåÆØÅ]|\b(ikke|rate pr|meteorer|forventet|sværm|lokation|vindue|ADVARSEL|tusmørke)\b", re.I)
+
+
 def grab(pattern, text):
     mt = re.search(pattern, text)
     return float(mt.group(1)) if mt else float("nan")
@@ -78,6 +82,17 @@ def main():
                              "--samples", "2000", "--seed", "1"])
         if err:
             status.append(err)
+        if DANISH_HINTS.search(out):
+            status.append("Danish text in English output")
+        # the same run in Danish must work too and must differ from the English text
+        out_da, err_da = run_main(["--language", "dansk", "--shower", name, "--datetime",
+                                   tpk.utc.strftime("%Y-%m-%d %H:%M"), "--tz", "UTC",
+                                   "--location", SITES[site], "--bortle", "2",
+                                   "--samples", "500", "--seed", "1"])
+        if err_da:
+            status.append("dansk: " + err_da)
+        elif "Forventet" not in out_da or "Expected" in out_da:
+            status.append("Danish output incomplete or mixed with English")
         hr = grab(r"Expected hourly rate:\s+([\d.]+)", out)
         zhr = grab(r"ZHR \(at this time\):\s+([\d.]+)", out)
         hal = grab(r"Radiant altitude:\s+([+-][\d.]+)", out)

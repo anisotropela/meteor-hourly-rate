@@ -44,6 +44,8 @@ explicitly).
 EXAMPLES
 ----------------------------------------------------------------------
 Notes that apply to all examples:
+  * Messages, prompts and plot labels are in English by default. Add
+    --language dansk for Danish (--help text stays English).
   * Times given with --datetime / --datetime1 / --datetime2 / --plot-center
     are UTC. --tz only changes how times are DISPLAYED.
   * Numbers below are real output from the script (rounded); the Monte
@@ -189,6 +191,250 @@ import numpy as np
 from astropy.coordinates import EarthLocation, AltAz, SkyCoord, get_body, get_sun, GeocentricTrueEcliptic
 from astropy.time import Time, TimeDelta
 import astropy.units as u
+
+
+# ---------------------------------------------------------------------------
+# Language support (--language english|dansk). All runtime messages, prompts
+# and plot labels go through tr(); English is the default. The --help text is
+# English only. To add a language, add a third entry to each tuple.
+# ---------------------------------------------------------------------------
+_LANG_INDEX = {"en": 0, "da": 1}
+_LANG = "en"
+
+_LANGUAGE_ALIASES = {
+    "en": "en", "english": "en", "engelsk": "en",
+    "da": "da", "dansk": "da", "danish": "da",
+}
+
+_MESSAGES: dict[str, tuple[str, str]] = {
+    # --- sky brightness / World Atlas -----------------------------------
+    "err_rasterio": (
+        "--worldatlas requires the 'rasterio' package: conda install -c conda-forge rasterio",
+        "--worldatlas kræver pakken 'rasterio': conda install -c conda-forge rasterio"),
+    "err_outside_raster": (
+        "--worldatlas: coordinates ({lat:.4f}, {lon:.4f}) lie outside the raster "
+        "(bounds: {bounds}). Use a location inside the raster, or drop --worldatlas.",
+        "--worldatlas: koordinaterne ({lat:.4f}, {lon:.4f}) ligger uden for rasteret "
+        "(grænser: {bounds}). Brug en lokation inde i rasteret, eller udelad --worldatlas."),
+    "err_nodata": (
+        "--worldatlas: no valid data at ({lat:.4f}, {lon:.4f}) "
+        "(raster value {val}, nodata={nodata}). Use a nearby location, or drop --worldatlas.",
+        "--worldatlas: ingen gyldige data ved ({lat:.4f}, {lon:.4f}) "
+        "(rasterværdi {val}, nodata={nodata}). Brug en lokation i nærheden, eller udelad --worldatlas."),
+    "bortle_prompt_intro": (
+        "Enter either an exact Bortle value (1-9), or one of the following keywords:",
+        "Angiv enten en præcis Bortle-værdi (1-9), eller et af følgende stikord:"),
+    "bortle_prompt_input": (
+        "Bortle value or keyword (or 'q' for the default 4.0): ",
+        "Bortle-værdi eller stikord (eller 'q' for standard 4.0): "),
+    "bortle_not_understood": (
+        "Not understood -- try again.",
+        "Ikke forstået -- prøv igen."),
+    "warn_no_atlas": (
+        "WARNING: --worldatlas not given, and the default path '{path}' does not exist.",
+        "ADVARSEL: --worldatlas er ikke angivet, og standardstien '{path}' findes ikke."),
+    "atlas_download": (
+        "Download the Falchi et al. 2016 World Atlas GeoTIFF from https://doi.org/10.5880/GFZ.1.4.2016.001",
+        "Hent Falchi et al. 2016 World Atlas GeoTIFF fra https://doi.org/10.5880/GFZ.1.4.2016.001"),
+    "atlas_unzip": (
+        "(unzip World_Atlas_2015.zip so that the file ends up at '{path}') for automatic lookup.",
+        "(pak World_Atlas_2015.zip ud, så filen ligger på '{path}') for automatisk opslag."),
+    "noninteractive_bortle": (
+        "Non-interactive run -- falling back to Bortle 4.0 (average suburb).",
+        "Ikke-interaktiv kørsel -- falder tilbage til Bortle 4.0 (gennemsnitlig forstad)."),
+    # --- location ---------------------------------------------------------
+    "err_loc_not_understood": (
+        "--location {loc!r} not understood, and Nominatim geocoding found nothing. "
+        "Use 'lat,lon[,height_m]', or one of: {names}",
+        "--location {loc!r} er ikke forstået, og Nominatim fandt intet. "
+        "Brug 'lat,lon[,højde_m]', eller en af: {names}"),
+    "nominatim_single": (
+        "--location {loc!r} resolved via Nominatim -> {name}",
+        "--location {loc!r} slået op via Nominatim -> {name}"),
+    "nominatim_multi_auto": (
+        "Multiple matches for {loc!r} via Nominatim -- non-interactive run, "
+        "using the first (highest 'importance'): {name}",
+        "Flere match for {loc!r} via Nominatim -- ikke-interaktiv kørsel, "
+        "bruger første (højeste 'importance'): {name}"),
+    "nominatim_multi": (
+        "Multiple matches for {loc!r} via Nominatim:",
+        "Flere match for {loc!r} via Nominatim:"),
+    "nominatim_choose": (
+        "Choose 1-{n} (Enter = 1): ",
+        "Vælg 1-{n} (Enter = 1): "),
+    "warn_ip_failed": (
+        "WARNING: could not geolocate by IP (no internet connection, or ip-api.com "
+        "unavailable) -- falling back to the default location (Copenhagen). "
+        "Use --location to give a location manually.",
+        "ADVARSEL: kunne ikke IP-geolokalisere (ingen internetforbindelse, eller "
+        "ip-api.com utilgængelig) -- falder tilbage til standardlokation (København). "
+        "Brug --location for at angive en lokation manuelt."),
+    "ip_guess": (
+        "Location guessed from IP: {name} ({lat:.4f}, {lon:.4f}).",
+        "Lokation gættet ud fra IP: {name} ({lat:.4f}, {lon:.4f})."),
+    "ip_accept": (
+        "Press Enter to accept, or enter a location manually: ",
+        "Tryk Enter for at acceptere, eller angiv lokation manuelt: "),
+    "ip_noninteractive": (
+        "(Non-interactive run -- use --location to override.)",
+        "(Ikke-interaktiv kørsel -- brug --location for at overstyre.)"),
+    # --- plots --------------------------------------------------------------
+    "plot_zhr_label": (
+        "Theoretical maximum (\"ZHR\")",
+        "Teoretisk maksimum (\"ZHR\")"),
+    "plot_median_label": ("Median (observed)", "Median (observeret)"),
+    "plot_xlabel": (
+        "Local time at {lat:.2f}°N, {lon:.2f}°E (UTC{off:+.0f})",
+        "Lokal tid ved {lat:.2f}°N, {lon:.2f}°E (UTC{off:+.0f})"),
+    "plot_saved": ("\nPlot saved to {path}", "\nPlot gemt i {path}"),
+    "plot_start": (
+        "\nPlotting from {a} to {b} ({n} steps)...",
+        "\nPlotter fra {a} til {b} ({n} trin)..."),
+    "ylabel_count": (
+        "Number of meteors per {m:g} min",
+        "Antal meteorer pr. {m:g} min"),
+    "ylabel_rate": ("Rate (meteors / hour)", "Rate (meteorer / time)"),
+    "ylabel_rate_all": ("Rate (meteors / hour, all showers)", "Rate (meteorer / time, alle sværme)"),
+    "title_single": (
+        "{shower} - expected number of meteors seen per {m:g} min",
+        "{shower} - forventet antal meteorer set pr. {m:g} min"),
+    "title_tonight": ("What is up? ({desc})", "Hvad er der at se? ({desc})"),
+    "label_all_showers": ("All showers (sum)", "Alle sværme (sum)"),
+    # --- tonight mode ---------------------------------------------------------
+    "tn_location": ("Location: ", "Lokation: "),
+    "tn_window": ("Window:   ", "Vindue:   "),
+    "tn_header": (
+        "Active showers + sporadic sources in the window (median rate, meteors/hour):",
+        "Aktive sværme + sporadiske kilder i vinduet (median-rate, meteorer/time):"),
+    "tn_peak": (
+        "  {name:28s} peak ~{hr:5.1f}/hour at {when}",
+        "  {name:28s} top ~{hr:5.1f}/time ved {when}"),
+    "tn_none": (
+        "  (none of the implemented showers contribute noticeably in this window)",
+        "  (ingen af de implementerede sværme bidrager mærkbart i dette vindue)"),
+    "tn_note": (
+        "NOTE: now also includes the sporadic background (apex, antihelion, helion -- see "
+        "SPORADIC_SOURCES), but WITHOUT the toroidal sources (not properly modelled in the "
+        "literature yet) and WITHOUT the sporadic background's own seasonal variation (held "
+        "constant here). The real count is therefore still somewhat larger than shown, but "
+        "the gap is now much smaller than before.",
+        "NOTE: inkluderer nu også sporadisk baggrund (apex, antihelion, helion -- se "
+        "SPORADIC_SOURCES), men UDEN toroidal-kilderne (ikke ordentligt modelleret i "
+        "litteraturen endnu) og UDEN sporadikkens egen sæsonvariation (holdt konstant "
+        "her). Det reelle antal er derfor stadig lidt større end vist, men gabet er nu "
+        "meget mindre end før."),
+    # --- single-shower report ----------------------------------------------------
+    "rep_shower": ("Shower:", "Sværm:"),
+    "rep_time": ("Time:", "Tid:"),
+    "rep_location": ("Location:", "Lokation:"),
+    "rep_zhr": ("ZHR (at this time):", "ZHR (nu):"),
+    "rep_zhr_curve": (
+        "  (activity curve, peak ZHR={peak:g} at solar longitude {lam:.1f})",
+        "  (aktivitetskurve, top-ZHR={peak:g} ved sollængde {lam:.1f})"),
+    "rep_perseid_note": (
+        "  NOTE: IMO's 2026 calendar (Maslov modelling) expects background Perseid activity\n"
+        "  to be notably lower than the traditional ZHR=100 used above -- no replacement\n"
+        "  figure given. Consider an explicit --zhr-peak override for 2026-specific work.",
+        "  NOTE: IMO's 2026-kalender (Maslovs modellering) forventer, at baggrundsaktiviteten for\n"
+        "  Perseiderne bliver tydeligt lavere end den traditionelle ZHR=100 brugt ovenfor -- der\n"
+        "  gives ingen erstatningsværdi. Overvej en eksplicit --zhr-peak for 2026-specifikt arbejde."),
+    "rep_radiant": ("Radiant altitude:", "Radianthøjde:"),
+    "rep_radiant_below": (
+        "  (below horizon -> 0 meteors)",
+        "  (under horisonten -> 0 meteorer)"),
+    "rep_radiant_deg": ("{v:+.1f} deg", "{v:+.1f} grader"),
+    "warn_radiant_low": (
+        "  WARNING: radiant altitude < 10 deg. The sin(h_R) correction (IMO Handbook, valid 10-90 deg)\n"
+        "  is unreliable here, so the rate is uncertain. IMO recommends radiant altitude >= 20 deg.",
+        "  ADVARSEL: radianthøjde < 10 grader. sin(h_R)-korrektionen (IMO Handbook, gyldig 10-90 grader)\n"
+        "  er upålidelig her, så raten er usikker. IMO anbefaler radianthøjde >= 20 grader."),
+    "rep_sun": ("Sun:", "Sol:"),
+    "rep_sun_alt": ("alt {v:+.1f} deg", "højde {v:+.1f} grader"),
+    "rep_sun_dark": ("  (fully dark)", "  (helt mørkt)"),
+    "rep_sun_twilight": (
+        "  (twilight/daylight, -{loss:.1f} mag)",
+        "  (tusmørke/dagslys, -{loss:.1f} mag)"),
+    "rep_moon": ("Moon:", "Måne:"),
+    "rep_moon_line": (
+        "alt {alt:+.1f} deg, {pct:.0f}% illuminated",
+        "højde {alt:+.1f} grader, {pct:.0f}% belyst"),
+    "rep_moon_below": (
+        "  (below horizon, no effect)",
+        "  (under horisonten, ingen effekt)"),
+    "rep_lm": ("Limiting magnitude:", "Grænsemagnitude:"),
+    "bortle_note_atlas": ("World Atlas -> Bortle~{b:.1f}", "World Atlas -> Bortle~{b:.1f}"),
+    "bortle_note_table": ("Bortle {b:g}", "Bortle {b:g}"),
+    "rep_lm_detail": (
+        "({note}, moon loss {moon:.2f} mag, sun loss {sun:.2f} mag)",
+        "({note}, tab fra måne {moon:.2f} mag, tab fra sol {sun:.2f} mag)"),
+    "rep_vis": ("Visible sky fraction:", "Synlig himmel:"),
+    "rep_hr": ("Expected hourly rate:", "Forventet timerate:"),
+    "rep_hr_unit": ("{v:.1f} meteors/hour", "{v:.1f} meteorer/time"),
+    "rep_pct_label": ("  16th - 84th pct:", "  16.-84. percentil:"),
+    "rep_meanstd_label": ("  mean +/- std:", "  middel +/- std:"),
+    "rep_meanstd": (
+        "{m:.1f} +/- {s:.1f}  (for reference; distribution is skewed)",
+        "{m:.1f} +/- {s:.1f}  (til reference; fordelingen er skæv)"),
+    "rep_count_det": (
+        "Expected count in {m:g} min: {lam:.1f}  "
+        "(Poisson std ~= {sd:.1f}; no rate-uncertainty MC in --deterministic mode)",
+        "Forventet antal på {m:g} min: {lam:.1f}  "
+        "(Poisson-std ~= {sd:.1f}; ingen Monte Carlo af rate-usikkerhed i --deterministic-tilstand)"),
+    "rep_count": (
+        "Expected COUNT in a {m:g}-minute session: {c:.0f}  (16th-84th pct: {lo:.0f} - {hi:.0f})",
+        "Forventet ANTAL i en session på {m:g} minutter: {c:.0f}  (16.-84. percentil: {lo:.0f} - {hi:.0f})"),
+    "rep_count_note": (
+        "  includes both rate uncertainty AND Poisson counting noise.",
+        "  inkluderer både usikkerhed på raten OG Poisson-tællestøj."),
+    # --- argument checking ------------------------------------------------------------
+    "err_dt_pair": (
+        "--datetime1 and --datetime2 must be given together (or not at all).",
+        "--datetime1 og --datetime2 skal angives sammen (eller slet ikke)."),
+    "err_unknown_shower": (
+        "Unknown shower '{shower}'. Known showers: {names}\n"
+        "(Or supply --ra, --dec, --zhr and --r manually for a shower not in the list.)",
+        "Ukendt sværm '{shower}'. Kendte sværme: {names}\n"
+        "(Eller angiv --ra, --dec, --zhr og --r manuelt for en sværm, der ikke er på listen.)"),
+    "err_zhr_exclusive": (
+        "--zhr-peak and --zhr are mutually exclusive.",
+        "--zhr-peak og --zhr kan ikke bruges samtidig."),
+    "err_zhrpeak_nocurve": (
+        "--zhr-peak requires a shower with a fitted activity curve; '{shower}' has none.",
+        "--zhr-peak kræver en sværm med en tilpasset aktivitetskurve; '{shower}' har ingen."),
+    "err_scn_syntax": (
+        "--scenario must look like 'Name:key=val;key=val;...', got: {s!r}",
+        "--scenario skal se ud som 'Navn:nøgle=værdi;nøgle=værdi;...', fik: {s!r}"),
+    "err_scn_pair": (
+        "--scenario field must be key=value, got: {pair!r} (in {s!r})",
+        "--scenario-felt skal være nøgle=værdi, fik: {pair!r} (i {s!r})"),
+    "err_scn_unknown": (
+        "--scenario field '{k}' not recognized. Allowed: location, {allowed}",
+        "--scenario-feltet '{k}' er ikke genkendt. Tilladt: location, {allowed}"),
+    "warn_scn_bortle": (
+        "WARNING: scenario '{name}' sets bortle=, but World Atlas is active and "
+        "takes precedence -- bortle is ignored. Use location= to change the sky brightness.",
+        "ADVARSEL: scenarie '{name}' angiver bortle=, men World Atlas er aktiv og "
+        "har forrang -- bortle ignoreres. Brug location= for at ændre himlens lysstyrke."),
+}
+
+
+def set_language(name: str) -> None:
+    global _LANG
+    _LANG = _LANGUAGE_ALIASES[name.strip().lower()]
+
+
+def language_arg(value: str) -> str:
+    """argparse type for --language: accepts english/dansk and common synonyms."""
+    key = value.strip().lower()
+    if key not in _LANGUAGE_ALIASES:
+        raise argparse.ArgumentTypeError(
+            f"unknown language {value!r}; use one of: english, dansk (also en, da, danish, engelsk)")
+    return _LANGUAGE_ALIASES[key]
+
+
+def tr(key: str, **kw) -> str:
+    text = _MESSAGES[key][_LANG_INDEX[_LANG]]
+    return text.format(**kw) if kw else text
 
 
 # ---------------------------------------------------------------------------
@@ -1007,29 +1253,27 @@ def sqm_at_location(lat_deg: float, lon_deg: float, raster_path: str) -> float:
     try:
         import rasterio
     except ImportError:
-        sys.exit("--worldatlas requires the 'rasterio' package: conda install -c conda-forge rasterio")
+        sys.exit(tr("err_rasterio"))
     if _worldatlas_raster is None:
         _worldatlas_raster = rasterio.open(raster_path)
     ds = _worldatlas_raster
     row, col = ds.index(lon_deg, lat_deg)
     if not (0 <= row < ds.height and 0 <= col < ds.width):
-        sys.exit(f"--worldatlas: coordinates ({lat_deg:.4f}, {lon_deg:.4f}) lie outside the raster "
-                 f"(bounds: {ds.bounds}). Use a location inside the raster, or drop --worldatlas.")
+        sys.exit(tr("err_outside_raster", lat=lat_deg, lon=lon_deg, bounds=ds.bounds))
     band = ds.read(1, window=((row, row + 1), (col, col + 1)))
     val = float(band[0, 0])
     if (not math.isfinite(val)) or val < 0 or (ds.nodata is not None and val == ds.nodata):
-        sys.exit(f"--worldatlas: no valid data at ({lat_deg:.4f}, {lon_deg:.4f}) "
-                 f"(raster value {val}, nodata={ds.nodata}). Use a nearby location, or drop --worldatlas.")
+        sys.exit(tr("err_nodata", lat=lat_deg, lon=lon_deg, val=val, nodata=ds.nodata))
     return sqm_from_artificial_brightness(val)
 
 
 def prompt_for_bortle() -> float:
     """Interactively ask for a Bortle value or descriptive keyword. Only
     called when stdin is a real terminal (see resolve_sky_brightness)."""
-    print("Angiv enten en praecis Bortle-vaerdi (1-9), eller et af foelgende stikord:")
+    print(tr("bortle_prompt_intro"))
     print(BORTLE_KEYWORD_HELP)
     while True:
-        raw = input("Bortle-vaerdi eller stikord (eller 'q' for standard 4.0): ").strip().lower()
+        raw = input(tr("bortle_prompt_input")).strip().lower()
         if raw == "q":
             return 4.0
         if raw in BORTLE_KEYWORDS:
@@ -1040,7 +1284,7 @@ def prompt_for_bortle() -> float:
                 return val
         except ValueError:
             pass
-        print("Ikke forstaaet -- proev igen.")
+        print(tr("bortle_not_understood"))
 
 
 def resolve_sky_brightness(args: argparse.Namespace) -> None:
@@ -1056,13 +1300,13 @@ def resolve_sky_brightness(args: argparse.Namespace) -> None:
     if os.path.exists(DEFAULT_WORLDATLAS_PATH):
         args.worldatlas = DEFAULT_WORLDATLAS_PATH
         return
-    print(f"ADVARSEL: --worldatlas ikke angivet, og standardstien '{DEFAULT_WORLDATLAS_PATH}' findes ikke.")
-    print("Hent Falchi et al. 2016 World Atlas GeoTIFF fra https://doi.org/10.5880/GFZ.1.4.2016.001")
-    print(f"(pak World_Atlas_2015.zip ud saa filen ligger paa '{DEFAULT_WORLDATLAS_PATH}') for automatisk opslag.")
+    print(tr("warn_no_atlas", path=DEFAULT_WORLDATLAS_PATH))
+    print(tr("atlas_download"))
+    print(tr("atlas_unzip", path=DEFAULT_WORLDATLAS_PATH))
     if sys.stdin.isatty():
         args.bortle = prompt_for_bortle()
     else:
-        print("Ikke-interaktiv koersel -- falder tilbage til Bortle 4.0 (gennemsnitlig forstad).")
+        print(tr("noninteractive_bortle"))
         args.bortle = 4.0
 
 
@@ -1176,22 +1420,20 @@ def parse_location(loc_str: str) -> EarthLocation:
 
     candidates = geocode_place_name(loc_str)
     if not candidates:
-        sys.exit(f"--location {loc_str!r} not understood, and Nominatim geocoding found nothing. "
-                  f"Use 'lat,lon[,height_m]', or one of: {', '.join(sorted(NAMED_LOCATIONS))}")
+        sys.exit(tr("err_loc_not_understood", loc=loc_str, names=", ".join(sorted(NAMED_LOCATIONS))))
 
     if len(candidates) == 1:
         chosen = candidates[0]
-        print(f"--location {loc_str!r} slaaet op via Nominatim -> {chosen['display_name']}")
+        print(tr("nominatim_single", loc=loc_str, name=chosen['display_name']))
     elif not sys.stdin.isatty():
         chosen = candidates[0]
-        print(f"Flere match for {loc_str!r} via Nominatim -- ikke-interaktiv koersel, "
-              f"bruger foerste (hoejest 'importance'): {chosen['display_name']}")
+        print(tr("nominatim_multi_auto", loc=loc_str, name=chosen['display_name']))
     else:
-        print(f"Flere match for {loc_str!r} via Nominatim:")
+        print(tr("nominatim_multi", loc=loc_str))
         for i, cand in enumerate(candidates, 1):
             print(f"  {i}. {cand['display_name']}  ({cand['lat']:.4f}, {cand['lon']:.4f})")
         chosen = candidates[0]
-        raw = input(f"Vaelg 1-{len(candidates)} (Enter = 1): ").strip()
+        raw = input(tr("nominatim_choose", n=len(candidates))).strip()
         if raw:
             try:
                 idx = int(raw)
@@ -1214,28 +1456,26 @@ def resolve_location_and_tz(args: argparse.Namespace) -> tuple[EarthLocation, st
 
     geo = geolocate_by_ip()
     if geo is None:
-        print("ADVARSEL: kunne ikke IP-geolokalisere (ingen internetforbindelse, eller "
-              "ip-api.com utilgaengelig) -- falder tilbage til standardlokation (Koebenhavn). "
-              "Brug --location for at angive en lokation manuelt.")
+        print(tr("warn_ip_failed"))
         loc = parse_location(DEFAULT_LOCATION)
         tz_name = args.tz if args.tz is not None else "Europe/Copenhagen"
         return loc, tz_name, DEFAULT_LOCATION
 
     lat, lon, name, tz = geo
-    print(f"Lokation IP-gaettet til: {name} ({lat:.4f}, {lon:.4f}).")
+    print(tr("ip_guess", name=name, lat=lat, lon=lon))
     if sys.stdin.isatty():
         # IP-based geolocation reflects your ISP's registered address block,
         # not your actual device -- in Denmark this can easily land a city
         # or more away from your real position (e.g. centralized/CGNAT IP
         # allocation). Give a cheap chance to correct it here rather than
         # silently running with a wrong location.
-        raw = input("Tryk Enter for at acceptere, eller angiv lokation manuelt: ").strip()
+        raw = input(tr("ip_accept")).strip()
         if raw:
             loc = parse_location(raw)
             tz_name = args.tz if args.tz is not None else "Europe/Copenhagen"
             return loc, tz_name, raw
     else:
-        print("(Ikke-interaktiv koersel -- brug --location for at overstyre.)")
+        print(tr("ip_noninteractive"))
     tz_name = args.tz if args.tz is not None else (tz or "Europe/Copenhagen")
     return EarthLocation(lat=lat * u.deg, lon=lon * u.deg, height=0.0 * u.m), tz_name, name
 
@@ -1494,31 +1734,31 @@ def make_plot(local_times, offset_hours: float, scenario_curves: list[dict], zhr
     fig, ax = plt.subplots(figsize=(10, 5.8))
     for i, sc in enumerate(scenario_curves):
         color = palette[i % len(palette)]
-        label = sc["name"] or "Median (observed)"
+        label = sc["name"] or tr("plot_median_label")
         ax.plot(local_times, sc["medians"], color=color, label=label)
         ax.fill_between(local_times, sc["p16s"], sc["p84s"], color=color, alpha=0.2)
     if zhr_curve is not None:
         ax.plot(local_times, zhr_curve, color="tab:orange", linestyle="--",
-                label="Teoretisk max. (\"ZHR\")")
+                label=tr("plot_zhr_label"))
     ax.set_ylabel(y_label)
     ax.set_ylim(bottom=0)
     ax.legend(loc="upper left", fontsize="small")
     ax.set_title(title)
 
-    ax.set_xlabel(f"Lokal tid ved {lat:.2f}\u00b0N, {lon:.2f}\u00b0E (UTC{offset_hours:+.0f})")
-    ax.xaxis.set_major_formatter(mdates.DateFormatter("%d. %b %d %H:%M"))
+    ax.set_xlabel(tr("plot_xlabel", lat=lat, lon=lon, off=offset_hours))
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %d %H:%M" if _LANG == "en" else "%d. %b %H:%M"))
 
     offset_days = offset_hours / 24.0
     ax2 = ax.secondary_xaxis("top", functions=(lambda x: x - offset_days, lambda x: x + offset_days))
     ax2.set_xlabel("UTC")
-    ax2.xaxis.set_major_formatter(mdates.DateFormatter("%b %d %H:%M"))
+    ax2.xaxis.set_major_formatter(mdates.DateFormatter("%b %d %H:%M" if _LANG == "en" else "%d. %b %H:%M"))
 
     fig.autofmt_xdate()
     fig.tight_layout()
 
     if output_path:
         fig.savefig(output_path, dpi=150)
-        print(f"\nPlot saved to {output_path}")
+        print(tr("plot_saved", path=output_path))
 
     if show:
         plt.show()
@@ -1567,6 +1807,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--datetime2", default=None,
                     help="Explicit plot window END, ISO 8601 UTC. Must be paired with --datetime1 "
                          "-- see its help text.")
+    p.add_argument("--language", type=language_arg, default="en", metavar="{english,dansk}",
+                    help="Language of messages, prompts and plot labels: english (default) or "
+                         "dansk. (This --help text is always English.)")
     p.add_argument("--tz", default=None,
                     help="IANA timezone for display only. Default: auto-detected together "
                          "with --location via IP geolocation; else Europe/Copenhagen.")
@@ -1629,10 +1872,7 @@ def build_parser() -> argparse.ArgumentParser:
 def resolve_shower(args: argparse.Namespace) -> tuple[dict, float, float, float]:
     shower = SHOWERS.get(args.shower.lower())
     if shower is None and (args.ra is None or args.dec is None or args.zhr is None or args.r is None):
-        sys.exit(
-            f"Unknown shower '{args.shower}'. Known showers: {', '.join(sorted(SHOWERS))}\n"
-            f"(Or supply --ra, --dec, --zhr and --r manually for a shower not in the list.)"
-        )
+        sys.exit(tr("err_unknown_shower", shower=args.shower, names=", ".join(sorted(SHOWERS))))
     shower = shower or {}
     ra = args.ra if args.ra is not None else shower["ra"]
     dec = args.dec if args.dec is not None else shower["dec"]
@@ -1640,10 +1880,9 @@ def resolve_shower(args: argparse.Namespace) -> tuple[dict, float, float, float]
 
     if args.zhr_peak is not None:
         if args.zhr is not None:
-            sys.exit("--zhr-peak and --zhr are mutually exclusive.")
+            sys.exit(tr("err_zhr_exclusive"))
         if "lambda_max" not in shower:
-            sys.exit(f"--zhr-peak requires a shower with a fitted activity curve; "
-                      f"'{args.shower}' has none.")
+            sys.exit(tr("err_zhrpeak_nocurve", shower=args.shower))
         shower = copy.deepcopy(shower)
         shower["zhr"] = solve_primary_amplitude(shower, args.zhr_peak)
 
@@ -1663,19 +1902,18 @@ SCENARIO_FIELD_MAP = {
 
 def parse_scenario_arg(s: str) -> dict:
     if ":" not in s:
-        sys.exit(f"--scenario must look like 'Name:key=val;key=val;...', got: {s!r}")
+        sys.exit(tr("err_scn_syntax", s=s))
     name, rest = s.split(":", 1)
     fields: dict[str, str] = {}
     rest = rest.strip()
     if rest:
         for pair in rest.split(";"):
             if "=" not in pair:
-                sys.exit(f"--scenario field must be key=value, got: {pair!r} (in {s!r})")
+                sys.exit(tr("err_scn_pair", pair=pair, s=s))
             k, v = pair.split("=", 1)
             k = k.strip()
             if k != "location" and k not in SCENARIO_FIELD_MAP:
-                sys.exit(f"--scenario field '{k}' not recognized. Allowed: location, "
-                          f"{', '.join(SCENARIO_FIELD_MAP)}")
+                sys.exit(tr("err_scn_unknown", k=k, allowed=", ".join(SCENARIO_FIELD_MAP)))
             fields[k] = v.strip()
     return {"name": name.strip(), **fields}
 
@@ -1687,8 +1925,7 @@ def build_scenario(spec: dict, base_args: argparse.Namespace) -> tuple[argparse.
         if key in spec:
             setattr(sargs, attr, float(spec[key]))
     if "bortle" in spec and getattr(base_args, "worldatlas", None):
-        print(f"WARNING: scenario '{spec['name']}' sets bortle=, but World Atlas is active and "
-              f"takes precedence -- bortle is ignored. Use location= to change the sky brightness.")
+        print(tr("warn_scn_bortle", name=spec['name']))
     return sargs, loc, spec["name"]
 
 
@@ -1738,8 +1975,8 @@ def run_tonight_mode(args: argparse.Namespace, loc: EarthLocation, loc_desc: str
     step = TimeDelta(step_seconds, format="sec")
     times = [start + i * step for i in range(n_steps)]
 
-    print(f"Lokation: {loc_desc}  ({loc.lat.deg:.4f}, {loc.lon.deg:.4f})")
-    print(f"Vindue:   {start_local.strftime('%Y-%m-%d %H:%M %Z')} -> {end_local.strftime('%Y-%m-%d %H:%M %Z')}")
+    print(f"{tr('tn_location')}{loc_desc}  ({loc.lat.deg:.4f}, {loc.lon.deg:.4f})")
+    print(f"{tr('tn_window')}{start_local.strftime('%Y-%m-%d %H:%M %Z')} -> {end_local.strftime('%Y-%m-%d %H:%M %Z')}")
     print()
 
     rng = np.random.default_rng(args.seed)
@@ -1833,7 +2070,7 @@ def run_tonight_mode(args: argparse.Namespace, loc: EarthLocation, loc_desc: str
         # main curve for a fair visual comparison.
         total_zhr_curve.append(zhr_sum * (args.obs_minutes / 60.0))
 
-    print("Aktive sv\u00e6rme + sporadiske kilder i vinduet (median-rate, meteorer/time):")
+    print(tr("tn_header"))
     active_names = []
     for name in all_names:
         peak_hr = max(per_shower_hr[name])
@@ -1841,15 +2078,12 @@ def run_tonight_mode(args: argparse.Namespace, loc: EarthLocation, loc_desc: str
             active_names.append(name)
             peak_idx = per_shower_hr[name].index(peak_hr)
             peak_t_local = to_local(times[peak_idx], args.tz)
-            print(f"  {name:28s} peak ~{peak_hr:5.1f}/time ved {peak_t_local.strftime('%d. %b %H:%M')}")
+            print(tr("tn_peak", name=name, hr=peak_hr,
+                     when=peak_t_local.strftime('%d. %b %H:%M')))
     if not active_names:
-        print("  (ingen af de implementerede sv\u00e6rme bidrager m\u00e6rkbart i dette vindue)")
+        print(tr("tn_none"))
     print()
-    print("NOTE: inkluderer nu ogsaa sporadisk baggrund (apex, antihelion, helion -- se "
-          "SPORADIC_SOURCES), men UDEN toroidal-kilderne (ikke ordentligt modelleret i "
-          "litteraturen endnu) og UDEN sporadikkens egen saesonvariation (holdt konstant "
-          "her). Det reelle antal er derfor stadig lidt stoerre end vist, men gabet er nu "
-          "meget mindre end foer.")
+    print(tr("tn_note"))
 
     counts_p16, counts_p50, counts_p84 = [], [], []
     for hr_sample in total_samples_over_time:
@@ -1869,7 +2103,7 @@ def run_tonight_mode(args: argparse.Namespace, loc: EarthLocation, loc_desc: str
         lo, hi = np.percentile(counts, [16, 84])
         counts_p16.append(lo); counts_p50.append(mid); counts_p84.append(hi)
 
-    scenario_curves = [{"name": "Alle sv\u00e6rme (sum)", "medians": counts_p50,
+    scenario_curves = [{"name": tr("label_all_showers"), "medians": counts_p50,
                          "p16s": counts_p16, "p84s": counts_p84}]
     scale = args.obs_minutes / 60.0
     for name in active_names:
@@ -1878,11 +2112,11 @@ def run_tonight_mode(args: argparse.Namespace, loc: EarthLocation, loc_desc: str
 
     local_times = [to_local(ti, args.tz).replace(tzinfo=None) for ti in times]
     offset_hours = anchor_local.utcoffset().total_seconds() / 3600.0
-    y_label = (f"Antal meteorer pr. {args.obs_minutes:g} min"
-               if args.obs_minutes != 60.0 else "Rate (meteorer / time, alle sv\u00e6rme)")
+    y_label = (tr("ylabel_count", m=args.obs_minutes)
+               if args.obs_minutes != 60.0 else tr("ylabel_rate_all"))
 
     make_plot(local_times, offset_hours, scenario_curves, total_zhr_curve,
-              f"Hvad er der at se? ({loc_desc})", args.plot_output,
+              tr("title_tonight", desc=loc_desc), args.plot_output,
               show=not args.no_show, tz_name=args.tz, lat=loc.lat.deg, lon=loc.lon.deg, y_label=y_label)
 
 
@@ -1908,9 +2142,10 @@ def fix_negative_location_arg(argv: list[str]) -> list[str]:
 
 def main() -> None:
     args = build_parser().parse_args(fix_negative_location_arg(sys.argv[1:]))
+    set_language(args.language)
 
     if (args.datetime1 is None) != (args.datetime2 is None):
-        sys.exit("--datetime1 and --datetime2 must be given together (or not at all).")
+        sys.exit(tr("err_dt_pair"))
 
     loc, tz_name, loc_desc = resolve_location_and_tz(args)
     args.tz = tz_name
@@ -1927,27 +2162,28 @@ def main() -> None:
 
     c = conditions_at(args, shower, ra, dec, loc, t)
 
-    print(f"Shower:              {args.shower}  (r={r:g}, radiant RA={ra:.1f} Dec={dec:+.1f})")
-    print(f"Time:                {t.iso} UTC  ({to_local(t, args.tz).strftime('%Y-%m-%d %H:%M %Z')})")
-    print(f"Location:            {loc.lat.deg:.4f}, {loc.lon.deg:.4f}")
-    print(f"ZHR (at this time):  {c.zhr:.1f}" + ("" if args.zhr is not None or "lambda_max" not in shower
-          else f"  (activity curve, peak ZHR={shower['zhr']:g} at solar longitude {shower['lambda_max']:.1f})"))
+    w = 21  # label column width
+    print(f"{tr('rep_shower'):<{w}}{args.shower}  (r={r:g}, radiant RA={ra:.1f} Dec={dec:+.1f})")
+    print(f"{tr('rep_time'):<{w}}{t.iso} UTC  ({to_local(t, args.tz).strftime('%Y-%m-%d %H:%M %Z')})")
+    print(f"{tr('rep_location'):<{w}}{loc.lat.deg:.4f}, {loc.lon.deg:.4f}")
+    print(f"{tr('rep_zhr'):<{w}}{c.zhr:.1f}" + ("" if args.zhr is not None or "lambda_max" not in shower
+          else tr("rep_zhr_curve", peak=shower['zhr'], lam=shower['lambda_max'])))
     if args.shower.lower() == "perseids" and args.zhr is None and args.zhr_peak is None:
-        print("  NOTE: IMO's 2026 calendar (Maslov modelling) expects background Perseid activity")
-        print("  to be notably lower than the traditional ZHR=100 used above -- no replacement")
-        print("  figure given. Consider an explicit --zhr-peak override for 2026-specific work.")
-    print(f"Radiant altitude:    {c.radiant_alt:+.1f} deg" + ("  (below horizon -> 0 meteors)" if c.radiant_alt <= 0 else ""))
+        print(tr("rep_perseid_note"))
+    print(f"{tr('rep_radiant'):<{w}}{tr('rep_radiant_deg', v=c.radiant_alt)}"
+          + (tr("rep_radiant_below") if c.radiant_alt <= 0 else ""))
     if 0 < c.radiant_alt < 10:
-        print("  WARNING: radiant altitude < 10 deg. The sin(h_R) correction (IMO Handbook, valid 10-90 deg)")
-        print("  is unreliable here, so the rate is uncertain. IMO recommends radiant altitude >= 20 deg.")
-    print(f"Sun:                 alt {c.sun_alt:+.1f} deg"
-          + ("  (fully dark)" if c.sun_alt <= -18 else f"  (twilight/daylight, -{sun_mag_loss(c.sun_alt):.1f} mag)"))
-    print(f"Moon:                alt {c.moon_alt:+.1f} deg, {c.moon_illum * 100:.0f}% illuminated"
-          + ("  (below horizon, no effect)" if c.moon_alt <= 0 else ""))
-    bortle_note = f"World Atlas -> Bortle~{c.bortle_display:.1f}" if args.worldatlas else f"Bortle {args.bortle:g}"
-    print(f"Limiting magnitude:  {c.lm:.2f}  ({bortle_note}, moon loss {moon_mag_loss(c.moon_illum, c.moon_alt):.2f} mag, "
-          f"sun loss {sun_mag_loss(c.sun_alt):.2f} mag)")
-    print(f"Visible sky fraction:{horizon_visible_fraction(args.horizon_obstruction) * max(1 - args.cloud_cover/100, 0):.2f}"
+        print(tr("warn_radiant_low"))
+    print(f"{tr('rep_sun'):<{w}}{tr('rep_sun_alt', v=c.sun_alt)}"
+          + (tr("rep_sun_dark") if c.sun_alt <= -18 else tr("rep_sun_twilight", loss=sun_mag_loss(c.sun_alt))))
+    print(f"{tr('rep_moon'):<{w}}{tr('rep_moon_line', alt=c.moon_alt, pct=c.moon_illum * 100)}"
+          + (tr("rep_moon_below") if c.moon_alt <= 0 else ""))
+    bortle_note = (tr("bortle_note_atlas", b=c.bortle_display) if args.worldatlas
+                   else tr("bortle_note_table", b=args.bortle))
+    print(f"{tr('rep_lm'):<{w}}{c.lm:.2f}  "
+          + tr("rep_lm_detail", note=bortle_note, moon=moon_mag_loss(c.moon_illum, c.moon_alt),
+               sun=sun_mag_loss(c.sun_alt)))
+    print(f"{tr('rep_vis'):<{w}}{horizon_visible_fraction(args.horizon_obstruction) * max(1 - args.cloud_cover/100, 0):.2f}"
           f"  (F = {c.F:.2f})")
     print()
 
@@ -1956,24 +2192,22 @@ def main() -> None:
     if args.deterministic:
         hr = hourly_rate(c.zhr, c.radiant_alt, c.F, r, c.lm)
         lam = hr * (args.obs_minutes / 60.0)
-        print(f"Expected hourly rate: {hr:.1f} meteors/hour")
-        print(f"Expected count in {args.obs_minutes:g} min: {lam:.1f}  "
-              f"(Poisson std ~= {math.sqrt(max(lam, 0.0)):.1f}; no rate-uncertainty MC in --deterministic mode)")
+        print(f"{tr('rep_hr'):<22}{tr('rep_hr_unit', v=hr)}")
+        print(tr("rep_count_det", m=args.obs_minutes, lam=lam, sd=math.sqrt(max(lam, 0.0))))
     else:
         inp = Inputs(zhr=c.zhr, r=r, lm_central=c.lm, radiant_alt=c.radiant_alt, F=c.F,
                      sigma_zhr_rel=args.sigma_zhr_rel, sigma_r=args.sigma_r, sigma_lm=args.sigma_lm)
         samples = simulate(inp, args.samples, rng)
         p16, p50, p84 = np.percentile(samples, [16, 50, 84])
-        print(f"Expected hourly rate: {p50:.1f} meteors/hour")
-        print(f"  16th - 84th pct:    {p16:.1f} - {p84:.1f}")
-        print(f"  mean +/- std:       {samples.mean():.1f} +/- {samples.std():.1f}  (for reference; distribution is skewed)")
+        print(f"{tr('rep_hr'):<22}{tr('rep_hr_unit', v=p50)}")
+        print(f"{tr('rep_pct_label'):<22}{p16:.1f} - {p84:.1f}")
+        print(f"{tr('rep_meanstd_label'):<22}{tr('rep_meanstd', m=samples.mean(), s=samples.std())}")
 
         counts = simulate_counts(samples, args.obs_minutes, rng)
         cp16, cp50, cp84 = np.percentile(counts, [16, 50, 84])
         print()
-        print(f"Expected COUNT in a {args.obs_minutes:g}-minute session: {cp50:.0f}  "
-              f"(16th-84th pct: {cp16:.0f} - {cp84:.0f})")
-        print(f"  includes both rate uncertainty AND Poisson counting noise.")
+        print(tr("rep_count", m=args.obs_minutes, c=cp50, lo=cp16, hi=cp84))
+        print(tr("rep_count_note"))
 
     if args.plot:
         if args.datetime1 and args.datetime2:
@@ -2023,11 +2257,11 @@ def main() -> None:
                 curve["p16s"].append(lo); curve["medians"].append(mid); curve["p84s"].append(hi)
             zhr_curve.append(conditions_at(args, shower, ra, dec, loc, ti).zhr * (args.obs_minutes / 60.0))
 
-        title = f"{args.shower} - forventet antal meteorer set pr. {args.obs_minutes:g} min"
-        y_label = (f"Antal meteorer pr. {args.obs_minutes:g} min"
-                   if args.obs_minutes != 60.0 else "Rate (meteorer / time)")
-        print(f"\nPlotting from {to_local(start, args.tz).strftime('%Y-%m-%d %H:%M %Z')} to "
-              f"{to_local(end, args.tz).strftime('%Y-%m-%d %H:%M %Z')} ({n_steps} steps)...")
+        title = tr("title_single", shower=args.shower, m=args.obs_minutes)
+        y_label = (tr("ylabel_count", m=args.obs_minutes)
+                   if args.obs_minutes != 60.0 else tr("ylabel_rate"))
+        print(tr("plot_start", a=to_local(start, args.tz).strftime('%Y-%m-%d %H:%M %Z'),
+                 b=to_local(end, args.tz).strftime('%Y-%m-%d %H:%M %Z'), n=n_steps))
         local_times = [to_local(ti, args.tz).replace(tzinfo=None) for ti in times]
         offset_hours = to_local(center, args.tz).utcoffset().total_seconds() / 3600.0
         make_plot(local_times, offset_hours, scenario_curves, zhr_curve, title,
